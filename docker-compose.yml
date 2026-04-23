@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: indicium_postgres
+    environment:
+      POSTGRES_USER: indicium
+      POSTGRES_PASSWORD: indicium
+      POSTGRES_DB: indicium_dw
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/01_create_schemas.sql:/docker-entrypoint-initdb.d/01_create_schemas.sql
+      - ./sql/02_create_tables.sql:/docker-entrypoint-initdb.d/02_create_tables.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U indicium -d indicium_dw"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: indicium_api
+    ports:
+      - "8000:8000"
+
+  etl:
+    build:
+      context: .
+      dockerfile: Dockerfile.etl
+    container_name: indicium_etl
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: indicium_dw
+      DB_USER: indicium
+      DB_PASSWORD: indicium
+      API_BASE_URL: http://api:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+    volumes:
+      - .:/app
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile.etl
+    container_name: indicium_scheduler
+    command: python scripts/pipeline_scheduler.py
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: indicium_dw
+      DB_USER: indicium
+      DB_PASSWORD: indicium
+      API_BASE_URL: http://api:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+    volumes:
+      - .:/app      
+
+volumes:
+  pgdata:
